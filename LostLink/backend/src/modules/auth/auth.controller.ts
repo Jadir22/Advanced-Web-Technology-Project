@@ -8,8 +8,6 @@ import {
   Post,
   Req,
   UseGuards,
-  UsePipes,
-  ValidationPipe,
 } from "@nestjs/common";
 import {
   ApiBearerAuth,
@@ -27,13 +25,6 @@ import { LoginDto } from "./dto/login.dto";
 
 @ApiTags("Authentication")
 @Controller("auth")
-@UsePipes(
-  new ValidationPipe({
-    whitelist: true,
-    forbidNonWhitelisted: true,
-    transform: true,
-  }),
-)
 export class AuthController {
   constructor(
     private readonly authService: AuthService,

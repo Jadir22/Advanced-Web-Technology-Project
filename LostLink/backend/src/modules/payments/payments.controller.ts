@@ -11,8 +11,6 @@ import {
   Req,
   UnauthorizedException,
   UseGuards,
-  UsePipes,
-  ValidationPipe,
 } from "@nestjs/common";
 
 import {
@@ -44,13 +42,6 @@ type PaymentRequest = Request & {
 @ApiBearerAuth()
 @Controller("payments")
 @UseGuards(JwtGuard)
-@UsePipes(
-  new ValidationPipe({
-    transform: true,
-    whitelist: true,
-    forbidNonWhitelisted: true,
-  }),
-)
 export class PaymentsController {
   constructor(
     private readonly payments: PaymentsService,

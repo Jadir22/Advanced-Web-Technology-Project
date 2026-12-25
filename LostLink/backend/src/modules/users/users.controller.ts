@@ -10,8 +10,6 @@ import {
   Req,
   UnauthorizedException,
   UseGuards,
-  UsePipes,
-  ValidationPipe,
 } from "@nestjs/common";
 
 import {
@@ -59,13 +57,6 @@ type AuthenticatedRequest = Request & {
 @ApiBearerAuth()
 @Controller("users")
 @UseGuards(JwtGuard)
-@UsePipes(
-  new ValidationPipe({
-    whitelist: true,
-    forbidNonWhitelisted: true,
-    transform: true,
-  }),
-)
 export class UsersController {
   constructor(
     private readonly usersService: UsersService,
