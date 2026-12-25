@@ -10,8 +10,6 @@ import {
   Req,
   UnauthorizedException,
   UseGuards,
-  UsePipes,
-  ValidationPipe,
 } from "@nestjs/common";
 
 import {
@@ -55,13 +53,6 @@ type VerifiedMatchRequest = Request & {
 @ApiBearerAuth()
 @Controller("matches")
 @UseGuards(JwtGuard)
-@UsePipes(
-  new ValidationPipe({
-    transform: true,
-    whitelist: true,
-    forbidNonWhitelisted: true,
-  }),
-)
 export class MatchesController {
   constructor(
     private readonly accessService: MatchAccessService,

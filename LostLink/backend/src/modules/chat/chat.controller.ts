@@ -10,8 +10,6 @@ import {
   Req,
   UnauthorizedException,
   UseGuards,
-  UsePipes,
-  ValidationPipe,
 } from "@nestjs/common";
 
 import {
@@ -49,13 +47,6 @@ type ChatRequest = Request & {
 @ApiBearerAuth()
 @Controller("chat")
 @UseGuards(JwtGuard)
-@UsePipes(
-  new ValidationPipe({
-    transform: true,
-    whitelist: true,
-    forbidNonWhitelisted: true,
-  }),
-)
 export class ChatController {
   constructor(
     private readonly chatService:

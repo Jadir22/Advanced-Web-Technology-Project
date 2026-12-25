@@ -12,8 +12,6 @@ import {
   Req,
   UnauthorizedException,
   UseGuards,
-  UsePipes,
-  ValidationPipe,
 } from "@nestjs/common";
 
 import { AuthGuard } from "@nestjs/passport";
@@ -58,13 +56,6 @@ export type VerifiedReportRequest = Request & {
 @ApiBearerAuth()
 @Controller("reports")
 @UseGuards(AuthGuard("jwt"))
-@UsePipes(
-  new ValidationPipe({
-    transform: true,
-    whitelist: true,
-    forbidNonWhitelisted: true,
-  }),
-)
 export class ReportsController {
   constructor(
     private readonly reportsService: ReportsService,

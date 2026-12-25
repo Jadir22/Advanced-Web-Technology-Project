@@ -9,8 +9,6 @@ import {
   Req,
   UnauthorizedException,
   UseGuards,
-  UsePipes,
-  ValidationPipe,
 } from "@nestjs/common";
 
 import {
@@ -43,13 +41,6 @@ type AuthenticatedRequest = Request & {
 @ApiBearerAuth()
 @Controller("notifications")
 @UseGuards(JwtGuard)
-@UsePipes(
-  new ValidationPipe({
-    whitelist: true,
-    forbidNonWhitelisted: true,
-    transform: true,
-  }),
-)
 export class NotificationsController {
   constructor(
     private readonly notificationsService:
