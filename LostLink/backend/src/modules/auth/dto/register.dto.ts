@@ -31,10 +31,11 @@ export class RegisterDto {
   @ApiProperty({
     example: "StrongPass123!",
     writeOnly: true,
+    description: "Password must not exceed 72 UTF-8 bytes",
   })
   @IsString()
   @MinLength(8)
-  @MaxLength(128)
+  @MaxLength(72)
   password!: string;
   
 }

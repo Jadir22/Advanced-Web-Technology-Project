@@ -1,5 +1,5 @@
-
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   UnauthorizedException,
@@ -8,6 +8,7 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { JwtService } from "@nestjs/jwt";
 import { QueryFailedError, Repository } from "typeorm";
 import * as argon2 from "argon2";
+import * as bcrypt from "bcrypt";
 
 import {
   User,
@@ -16,6 +17,9 @@ import {
 
 import { RegisterDto } from "./dto/register.dto";
 import { LoginDto } from "./dto/login.dto";
+
+const BCRYPT_SALT_ROUNDS = 12;
+const BCRYPT_MAX_PASSWORD_BYTES = 72;
 
 export interface SafeUser {
   id: string;
@@ -46,6 +50,15 @@ export class AuthService {
   async register(dto: RegisterDto): Promise<SafeUser> {
     const email = dto.email.trim().toLowerCase();
 
+    if (
+      Buffer.byteLength(dto.password, "utf8") >
+      BCRYPT_MAX_PASSWORD_BYTES
+    ) {
+      throw new BadRequestException(
+        "Password must not exceed 72 bytes",
+      );
+    }
+
     const existingUser = await this.userRepository.findOne({
       where: { email },
     });
@@ -56,9 +69,10 @@ export class AuthService {
       );
     }
 
-    const passwordHash = await argon2.hash(dto.password, {
-      type: argon2.argon2id,
-    });
+    const passwordHash = await bcrypt.hash(
+      dto.password,
+      BCRYPT_SALT_ROUNDS,
+    );
 
     const user = this.userRepository.create({
       name: dto.name.trim(),
@@ -89,8 +103,6 @@ export class AuthService {
   async login(dto: LoginDto) {
     const email = dto.email.trim().toLowerCase();
 
-    // passwordHash has select:false in User Entity.
-    // Explicitly select it only for password verification.
     const user = await this.userRepository
       .createQueryBuilder("user")
       .addSelect("user.passwordHash")
@@ -103,15 +115,63 @@ export class AuthService {
       );
     }
 
-    const passwordValid = await argon2.verify(
-      user.passwordHash,
+    const passwordBytes = Buffer.byteLength(
       dto.password,
+      "utf8",
     );
+
+    const isLegacyHash =
+      user.passwordHash.startsWith("$argon2id$");
+
+    let passwordValid = false;
+
+    if (isLegacyHash) {
+      passwordValid = await argon2.verify(
+        user.passwordHash,
+        dto.password,
+      );
+    } else if (
+      /^\$2[ab]\$/.test(user.passwordHash) &&
+      passwordBytes <= BCRYPT_MAX_PASSWORD_BYTES
+    ) {
+      passwordValid = await bcrypt.compare(
+        dto.password,
+        user.passwordHash,
+      );
+    }
 
     if (!passwordValid) {
       throw new UnauthorizedException(
         "Invalid email or password",
       );
+    }
+
+    // Migrate legacy Argon2id passwords after successful login.
+    if (
+      isLegacyHash &&
+      passwordBytes <= BCRYPT_MAX_PASSWORD_BYTES
+    ) {
+      const newPasswordHash = await bcrypt.hash(
+        dto.password,
+        BCRYPT_SALT_ROUNDS,
+      );
+
+      const result = await this.userRepository.update(
+        {
+          id: user.id,
+          passwordHash: user.passwordHash,
+          isActive: true,
+        },
+        {
+          passwordHash: newPasswordHash,
+        },
+      );
+
+      if (result.affected !== 1) {
+        throw new UnauthorizedException(
+          "Please try logging in again",
+        );
+      }
     }
 
     const accessToken = await this.jwtService.signAsync({
