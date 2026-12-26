@@ -1,10 +1,13 @@
-
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   Req,
@@ -14,7 +17,10 @@ import {
 
 import {
   ApiBearerAuth,
+  ApiBody,
   ApiOperation,
+  ApiParam,
+  ApiResponse,
   ApiTags,
 } from "@nestjs/swagger";
 
@@ -37,6 +43,7 @@ import {
   ChatHistoryQueryDto,
   CreateConversationDto,
   SendChatMessageDto,
+  UpdateChatMessageDto,
 } from "./dto/chat-input.dto";
 
 type ChatRequest = Request & {
@@ -56,6 +63,7 @@ export class ChatController {
       ChatGateway,
   ) {}
 
+  // Get authenticated user ID
   private actorId(
     request: ChatRequest,
   ): string {
@@ -73,6 +81,7 @@ export class ChatController {
     return id;
   }
 
+  // Create or retrieve conversation
   @Post("conversations")
   @ApiOperation({
     summary:
@@ -88,6 +97,7 @@ export class ChatController {
     );
   }
 
+  // List conversations
   @Get("conversations")
   @ApiOperation({
     summary: "List my conversations",
@@ -100,6 +110,7 @@ export class ChatController {
     );
   }
 
+  // READ - Get message history
   @Get("conversations/:id/messages")
   @ApiOperation({
     summary: "Read my conversation history",
@@ -117,6 +128,7 @@ export class ChatController {
     );
   }
 
+  // CREATE - Send message
   @Post("conversations/:id/messages")
   @ApiOperation({
     summary: "Send a private chat message",
@@ -145,5 +157,114 @@ export class ChatController {
     }
 
     return message;
+  }
+
+  // UPDATE - Edit own message
+  @Patch("conversations/:id/messages/:messageId")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "Edit my own message",
+  })
+  @ApiParam({
+    name: "id",
+    description: "Conversation UUID",
+  })
+  @ApiParam({
+    name: "messageId",
+    description: "Message UUID",
+  })
+  @ApiBody({
+    type: UpdateChatMessageDto,
+  })
+  @ApiResponse({
+    status: 200,
+    description: "Message updated successfully",
+  })
+  @ApiResponse({
+    status: 400,
+    description: "Invalid UUID or message content",
+  })
+  @ApiResponse({
+    status: 401,
+    description: "Unauthorized",
+  })
+  @ApiResponse({
+    status: 403,
+    description: "Access denied or not the sender",
+  })
+  @ApiResponse({
+    status: 404,
+    description: "Conversation or message not found",
+  })
+  @ApiResponse({
+    status: 409,
+    description: "Chat access requirements not met",
+  })
+  async updateMessage(
+    @Req() request: ChatRequest,
+    @Param("id", new ParseUUIDPipe())
+    conversationId: string,
+    @Param("messageId", new ParseUUIDPipe())
+    messageId: string,
+    @Body() input: UpdateChatMessageDto,
+  ) {
+    return this.chatService.updateMessage(
+      conversationId,
+      messageId,
+      this.actorId(request),
+      input,
+    );
+  }
+
+  // DELETE - Delete own message
+  @Delete("conversations/:id/messages/:messageId")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: "Delete my own message",
+  })
+  @ApiParam({
+    name: "id",
+    description: "Conversation UUID",
+  })
+  @ApiParam({
+    name: "messageId",
+    description: "Message UUID",
+  })
+  @ApiResponse({
+    status: 204,
+    description: "Message deleted successfully",
+  })
+  @ApiResponse({
+    status: 400,
+    description: "Invalid UUID",
+  })
+  @ApiResponse({
+    status: 401,
+    description: "Unauthorized",
+  })
+  @ApiResponse({
+    status: 403,
+    description: "Access denied or not the sender",
+  })
+  @ApiResponse({
+    status: 404,
+    description: "Conversation or message not found",
+  })
+  @ApiResponse({
+    status: 409,
+    description: "Chat access requirements not met",
+  })
+  async deleteMessage(
+    @Req() request: ChatRequest,
+    @Param("id", new ParseUUIDPipe())
+    conversationId: string,
+    @Param("messageId", new ParseUUIDPipe())
+    messageId: string,
+  ): Promise<void> {
+    await this.chatService.deleteMessage(
+      conversationId,
+      messageId,
+      this.actorId(request),
+    );
   }
 }

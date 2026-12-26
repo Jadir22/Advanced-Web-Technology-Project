@@ -27,8 +27,10 @@ import { Conversation } from
 import { Message } from
   "./entities/message.entity";
 
-import { ChatHistoryQueryDto } from
-  "./dto/chat-input.dto";
+import {
+  ChatHistoryQueryDto,
+  UpdateChatMessageDto,
+} from "./dto/chat-input.dto";
 
 export interface ConversationResult {
   id: string;
@@ -74,6 +76,7 @@ export class ChatService {
     private readonly paymentsService: PaymentsService,
   ) {}
 
+  // Validate UUID
   private validateId(id: string): void {
     if (
       typeof id !== "string" ||
@@ -85,6 +88,7 @@ export class ChatService {
     }
   }
 
+  // Check active user
   private async requireActiveUser(
     actorId: string,
   ): Promise<void> {
@@ -104,6 +108,7 @@ export class ChatService {
     }
   }
 
+  // Verify match ownership and confirmation
   private verifyMatchAccess(
     match: Match,
     actorId: string,
@@ -149,6 +154,7 @@ export class ChatService {
     }
   }
 
+  // Return conversation information
   private toConversation(
     conversation: Conversation,
   ): ConversationResult {
@@ -160,6 +166,7 @@ export class ChatService {
     };
   }
 
+  // Return message information
   private toMessage(
     message: Message,
   ): ChatMessageResult {
@@ -172,8 +179,32 @@ export class ChatService {
     };
   }
 
+  // Validate message content
+  private validateMessageContent(
+    content: string,
+  ): string {
+    if (typeof content !== "string") {
+      throw new BadRequestException(
+        "Message content must be text",
+      );
+    }
+
+    const cleaned = content.trim();
+
+    if (
+      cleaned.length === 0 ||
+      cleaned.length > 2000
+    ) {
+      throw new BadRequestException(
+        "Message must contain 1 to 2000 characters",
+      );
+    }
+
+    return cleaned;
+  }
+
   // Validate account, match ownership,
-  // confirmation and account activity.
+  // confirmation and account activity
   private async requireConfirmedMatch(
     matchId: string,
     actorId: string,
@@ -210,8 +241,7 @@ export class ChatService {
     return match;
   }
 
-  // Create one conversation per match.
-  // Successful unlock payment is required.
+  // Create one conversation per match
   async createConversation(
     matchId: string,
     actorId: string,
@@ -221,7 +251,7 @@ export class ChatService {
       actorId,
     );
 
-    // SF-04 Payment Unlock Integration
+    // Verify payment unlock
     await this.paymentsService.assertUnlocked(
       matchId,
       actorId,
@@ -260,8 +290,7 @@ export class ChatService {
     return this.toConversation(conversation);
   }
 
-  // List only owned, confirmed
-  // and individually unlocked conversations.
+  // List confirmed and unlocked conversations
   async listMine(
     actorId: string,
   ): Promise<ConversationResult[]> {
@@ -311,13 +340,13 @@ export class ChatService {
 
     for (const conversation of conversations) {
       try {
-        // Check ownership and match confirmation.
+        // Check ownership and confirmation
         this.verifyMatchAccess(
           conversation.match,
           actorId,
         );
 
-        // Check this user's own payment.
+        // Check match payment unlock
         await this.paymentsService.assertUnlocked(
           conversation.match.id,
           actorId,
@@ -327,8 +356,6 @@ export class ChatService {
           this.toConversation(conversation),
         );
       } catch (error) {
-        // A locked or inaccessible conversation
-        // should not appear in the listing.
         if (
           error instanceof ForbiddenException ||
           error instanceof ConflictException ||
@@ -337,8 +364,6 @@ export class ChatService {
           continue;
         }
 
-        // Unexpected database errors must
-        // not be silently ignored.
         throw error;
       }
     }
@@ -346,9 +371,7 @@ export class ChatService {
     return unlocked;
   }
 
-  // Shared REST and WebSocket authorization.
-  // Every private conversation access requires
-  // the requesting user's successful payment.
+  // Shared REST and WebSocket authorization
   async assertConversationAccess(
     conversationId: string,
     actorId: string,
@@ -380,13 +403,13 @@ export class ChatService {
       );
     }
 
-    // Check match ownership and confirmation.
+    // Check match ownership and confirmation
     this.verifyMatchAccess(
       conversation.match,
       actorId,
     );
 
-    // Check the requesting user's payment.
+    // Check payment unlock
     await this.paymentsService.assertUnlocked(
       conversation.match.id,
       actorId,
@@ -395,8 +418,49 @@ export class ChatService {
     return conversation;
   }
 
-  // Read messages only after payment unlock.
-  // History is returned oldest-first.
+  // Check message ownership
+  private async requireOwnMessage(
+    conversationId: string,
+    messageId: string,
+    actorId: string,
+  ): Promise<Message> {
+    this.validateId(messageId);
+
+    await this.assertConversationAccess(
+      conversationId,
+      actorId,
+    );
+
+    const message =
+      await this.messageRepository.findOne({
+        where: {
+          id: messageId,
+          conversation: {
+            id: conversationId,
+          },
+        },
+        relations: {
+          conversation: true,
+          sender: true,
+        },
+      });
+
+    if (!message) {
+      throw new NotFoundException(
+        "Message not found",
+      );
+    }
+
+    if (message.sender.id !== actorId) {
+      throw new ForbiddenException(
+        "You can only modify your own messages",
+      );
+    }
+
+    return message;
+  }
+
+  // READ - Paginated message history
   async listMessages(
     conversationId: string,
     actorId: string,
@@ -441,8 +505,7 @@ export class ChatService {
     };
   }
 
-  // Only a confirmed, paid participant
-  // can save a message.
+  // CREATE - Send message
   async sendMessage(
     conversationId: string,
     actorId: string,
@@ -454,22 +517,8 @@ export class ChatService {
         actorId,
       );
 
-    if (typeof content !== "string") {
-      throw new BadRequestException(
-        "Message content must be text",
-      );
-    }
-
-    const cleaned = content.trim();
-
-    if (
-      cleaned.length === 0 ||
-      cleaned.length > 2000
-    ) {
-      throw new BadRequestException(
-        "Message must contain 1 to 2000 characters",
-      );
-    }
+    const cleaned =
+      this.validateMessageContent(content);
 
     const message =
       this.messageRepository.create({
@@ -488,5 +537,78 @@ export class ChatService {
       );
 
     return this.toMessage(saved);
+  }
+
+  // UPDATE - Edit own message
+  async updateMessage(
+    conversationId: string,
+    messageId: string,
+    actorId: string,
+    input: UpdateChatMessageDto,
+  ): Promise<ChatMessageResult> {
+    const message = await this.requireOwnMessage(
+      conversationId,
+      messageId,
+      actorId,
+    );
+
+    const cleaned =
+      this.validateMessageContent(input.content);
+
+    const result =
+      await this.messageRepository.update(
+        {
+          id: messageId,
+          conversation: {
+            id: conversationId,
+          },
+          sender: {
+            id: actorId,
+          },
+        },
+        {
+          content: cleaned,
+        },
+      );
+
+    if (result.affected !== 1) {
+      throw new NotFoundException(
+        "Message not found",
+      );
+    }
+
+    message.content = cleaned;
+
+    return this.toMessage(message);
+  }
+
+  // DELETE - Delete own message
+  async deleteMessage(
+    conversationId: string,
+    messageId: string,
+    actorId: string,
+  ): Promise<void> {
+    await this.requireOwnMessage(
+      conversationId,
+      messageId,
+      actorId,
+    );
+
+    const result =
+      await this.messageRepository.delete({
+        id: messageId,
+        conversation: {
+          id: conversationId,
+        },
+        sender: {
+          id: actorId,
+        },
+      });
+
+    if (result.affected !== 1) {
+      throw new NotFoundException(
+        "Message not found",
+      );
+    }
   }
 }
