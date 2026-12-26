@@ -9,7 +9,7 @@ import {
 
 import { InjectRepository } from "@nestjs/typeorm";
 import { isUUID } from "class-validator";
-import { Repository } from "typeorm";
+import { QueryFailedError, Repository } from "typeorm";
 
 import {
   User,
@@ -47,7 +47,7 @@ export class UsersService {
   constructor(
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
-  ) {}
+  ) { }
 
   private toSafeUser(user: User): SafeUserProfile {
     return {
@@ -137,6 +137,38 @@ export class UsersService {
     }
 
     return this.getProfile(actorUserId);
+  }
+
+  // Delete own account
+  async deleteProfile(actorUserId: string): Promise<void> {
+    this.validateUserId(actorUserId);
+
+    try {
+      const result = await this.userRepository.delete({
+        id: actorUserId,
+        role: UserRole.USER,
+        isActive: true,
+      });
+
+      if (result.affected !== 1) {
+        throw new ForbiddenException(
+          "Active regular user required",
+        );
+      }
+    } catch (error: unknown) {
+      if (
+        error instanceof QueryFailedError &&
+        "code" in error.driverError &&
+        (error.driverError.code === "23503" ||
+          error.driverError.code === "23001")
+      ) {
+        throw new ConflictException(
+          "Account has related records",
+        );
+      }
+
+      throw error;
+    }
   }
 
   // ADMIN-only paginated list of users, including inactive ones.

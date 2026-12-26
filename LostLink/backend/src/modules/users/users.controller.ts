@@ -1,8 +1,10 @@
-
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -15,6 +17,7 @@ import {
 import {
   ApiBearerAuth,
   ApiOperation,
+  ApiResponse,
   ApiTags,
 } from "@nestjs/swagger";
 
@@ -102,6 +105,38 @@ export class UsersController {
     return this.usersService.updateProfile(
       this.getActorId(request),
       input,
+    );
+  }
+
+    // Delete own account
+  @Delete("me")
+  @Roles(UserRole.USER)
+  @UseGuards(RolesGuard)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: "Delete my own account",
+  })
+  @ApiResponse({
+    status: 204,
+    description: "Account deleted successfully",
+  })
+  @ApiResponse({
+    status: 401,
+    description: "Unauthorized",
+  })
+  @ApiResponse({
+    status: 403,
+    description: "Active regular user required",
+  })
+  @ApiResponse({
+    status: 409,
+    description: "Account has related records",
+  })
+  async deleteProfile(
+    @Req() request: AuthenticatedRequest,
+  ): Promise<void> {
+    await this.usersService.deleteProfile(
+      this.getActorId(request),
     );
   }
 
