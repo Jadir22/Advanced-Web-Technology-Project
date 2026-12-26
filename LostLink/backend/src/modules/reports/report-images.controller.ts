@@ -1,13 +1,16 @@
-
 import {
   BadRequestException,
+  Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
+  Query,
   Req,
   Res,
   UnauthorizedException,
@@ -28,6 +31,7 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiParam,
+  ApiResponse,
   ApiTags,
 } from "@nestjs/swagger";
 
@@ -53,6 +57,12 @@ import {
   ReportImagesService,
 } from "./report-images.service";
 
+import {
+  CreateReportImageDto,
+  UpdateReportImageDto,
+  ReportImagesQueryDto,
+} from "./dto/report-images.dto";
+
 type AuthenticatedRequest = Request & {
   user?: AuthUser;
 };
@@ -70,6 +80,7 @@ export class ReportImagesController {
     private readonly imageService: ReportImagesService,
   ) {}
 
+  // Get authenticated user ID
   private getActorId(
     request: AuthenticatedRequest,
   ): string {
@@ -87,6 +98,7 @@ export class ReportImagesController {
     return userId;
   }
 
+  // Validate primary image flag
   private parsePrimaryFlag(
     value: unknown,
   ): boolean {
@@ -98,7 +110,10 @@ export class ReportImagesController {
       return false;
     }
 
-    if (value === "true" || value === true) {
+    if (
+      value === "true" ||
+      value === true
+    ) {
       return true;
     }
 
@@ -107,6 +122,7 @@ export class ReportImagesController {
     );
   }
 
+  // CREATE - Upload image
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
@@ -132,6 +148,34 @@ export class ReportImagesController {
   @ApiCreatedResponse({
     description: "Image metadata created",
   })
+  @ApiResponse({
+    status: 400,
+    description: "Invalid input or missing file",
+  })
+  @ApiResponse({
+    status: 401,
+    description: "Unauthorized",
+  })
+  @ApiResponse({
+    status: 403,
+    description: "Access denied",
+  })
+  @ApiResponse({
+    status: 404,
+    description: "Report not found",
+  })
+  @ApiResponse({
+    status: 409,
+    description: "Report or primary image conflict",
+  })
+  @ApiResponse({
+    status: 413,
+    description: "Image exceeds size limit",
+  })
+  @ApiResponse({
+    status: 415,
+    description: "Unsupported image format",
+  })
   @UseInterceptors(
     FileInterceptor("file", {
       storage: memoryStorage(),
@@ -148,6 +192,7 @@ export class ReportImagesController {
     reportId: string,
     @UploadedFile()
     file: Express.Multer.File | undefined,
+    @Body() body: CreateReportImageDto,
   ) {
     const actorId = this.getActorId(request);
 
@@ -157,12 +202,9 @@ export class ReportImagesController {
       );
     }
 
-    const body: Record<string, unknown> =
-      request.body ?? {};
-
     const allowedFields = ["isPrimary"];
 
-    for (const fieldName of Object.keys(body)) {
+    for (const fieldName of Object.keys(body ?? {})) {
       if (!allowedFields.includes(fieldName)) {
         throw new BadRequestException(
           `Unexpected form field: ${fieldName}`,
@@ -171,7 +213,7 @@ export class ReportImagesController {
     }
 
     const makePrimary = this.parsePrimaryFlag(
-      body.isPrimary,
+      body?.isPrimary,
     );
 
     return this.imageService.addImage(
@@ -182,24 +224,59 @@ export class ReportImagesController {
     );
   }
 
+  // READ - List images with pagination
   @Get()
   @ApiOperation({
-    summary: "List own report images",
+    summary: "List own report images with pagination",
+    description:
+      "Use page or limit for paginated results. Without query parameters, returns the original image array.",
   })
   @ApiOkResponse({
     description: "Private image metadata list",
+  })
+  @ApiResponse({
+    status: 400,
+    description: "Invalid pagination parameters",
+  })
+  @ApiResponse({
+    status: 401,
+    description: "Unauthorized",
+  })
+  @ApiResponse({
+    status: 403,
+    description: "Access denied",
+  })
+  @ApiResponse({
+    status: 404,
+    description: "Report not found",
   })
   async list(
     @Req() request: AuthenticatedRequest,
     @Param("reportId", new ParseUUIDPipe())
     reportId: string,
+    @Query() query: ReportImagesQueryDto,
   ) {
-    return this.imageService.listOwnedImages(
+    const actorId = this.getActorId(request);
+
+    // Preserve existing API response
+    if (
+      request.query.page === undefined &&
+      request.query.limit === undefined
+    ) {
+      return this.imageService.listOwnedImages(
+        reportId,
+        actorId,
+      );
+    }
+
+    return this.imageService.listPaginatedImages(
       reportId,
-      this.getActorId(request),
+      actorId,
+      query,
     );
   }
 
+  // READ - Get individual image
   @Get(":imageId")
   @ApiParam({
     name: "imageId",
@@ -210,6 +287,22 @@ export class ReportImagesController {
   })
   @ApiOkResponse({
     description: "PNG or JPEG binary image",
+  })
+  @ApiResponse({
+    status: 400,
+    description: "Invalid UUID",
+  })
+  @ApiResponse({
+    status: 401,
+    description: "Unauthorized",
+  })
+  @ApiResponse({
+    status: 403,
+    description: "Access denied",
+  })
+  @ApiResponse({
+    status: 404,
+    description: "Report or image not found",
   })
   async download(
     @Req() request: AuthenticatedRequest,
@@ -260,5 +353,106 @@ export class ReportImagesController {
 
     response.status(HttpStatus.OK);
     response.end(image.buffer);
+  }
+
+  // UPDATE - Change primary image
+  @Patch(":imageId")
+  @HttpCode(HttpStatus.OK)
+  @ApiParam({
+    name: "imageId",
+    description: "Image UUID",
+  })
+  @ApiOperation({
+    summary: "Set a report image as primary",
+  })
+  @ApiBody({
+    type: UpdateReportImageDto,
+  })
+  @ApiResponse({
+    status: 200,
+    description: "Primary image updated successfully",
+  })
+  @ApiResponse({
+    status: 400,
+    description: "Invalid UUID or input",
+  })
+  @ApiResponse({
+    status: 401,
+    description: "Unauthorized",
+  })
+  @ApiResponse({
+    status: 403,
+    description: "Access denied",
+  })
+  @ApiResponse({
+    status: 404,
+    description: "Report or image not found",
+  })
+  @ApiResponse({
+    status: 409,
+    description: "Report is not OPEN",
+  })
+  async updateImage(
+    @Req() request: AuthenticatedRequest,
+    @Param("reportId", new ParseUUIDPipe())
+    reportId: string,
+    @Param("imageId", new ParseUUIDPipe())
+    imageId: string,
+    @Body() input: UpdateReportImageDto,
+  ) {
+    return this.imageService.updateImage(
+      reportId,
+      imageId,
+      this.getActorId(request),
+      input,
+    );
+  }
+
+  // DELETE - Delete individual image
+  @Delete(":imageId")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiParam({
+    name: "imageId",
+    description: "Image UUID",
+  })
+  @ApiOperation({
+    summary: "Delete an individual report image",
+  })
+  @ApiResponse({
+    status: 204,
+    description: "Image deleted successfully",
+  })
+  @ApiResponse({
+    status: 400,
+    description: "Invalid UUID",
+  })
+  @ApiResponse({
+    status: 401,
+    description: "Unauthorized",
+  })
+  @ApiResponse({
+    status: 403,
+    description: "Access denied",
+  })
+  @ApiResponse({
+    status: 404,
+    description: "Report or image not found",
+  })
+  @ApiResponse({
+    status: 409,
+    description: "Report is not OPEN",
+  })
+  async deleteImage(
+    @Req() request: AuthenticatedRequest,
+    @Param("reportId", new ParseUUIDPipe())
+    reportId: string,
+    @Param("imageId", new ParseUUIDPipe())
+    imageId: string,
+  ): Promise<void> {
+    await this.imageService.deleteImage(
+      reportId,
+      imageId,
+      this.getActorId(request),
+    );
   }
 }

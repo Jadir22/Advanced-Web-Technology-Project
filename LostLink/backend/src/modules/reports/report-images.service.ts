@@ -1,4 +1,3 @@
-
 import {
   BadRequestException,
   ConflictException,
@@ -10,7 +9,11 @@ import {
 
 import { InjectRepository } from "@nestjs/typeorm";
 import { isUUID } from "class-validator";
-import { Repository } from "typeorm";
+
+import {
+  EntityManager,
+  Repository,
+} from "typeorm";
 
 import {
   ImageFileInput,
@@ -24,6 +27,11 @@ import {
 
 import { ReportImage } from "./entities/report-image.entity";
 
+import {
+  ReportImagesQueryDto,
+  UpdateReportImageDto,
+} from "./dto/report-images.dto";
+
 export interface ReportImageMetadata {
   id: string;
   reportId: string;
@@ -36,6 +44,13 @@ export interface ReportImageMetadata {
 export interface OwnedImageFile {
   buffer: Buffer;
   mimeType: "image/png" | "image/jpeg";
+}
+
+export interface PaginatedReportImages {
+  images: ReportImageMetadata[];
+  total: number;
+  page: number;
+  limit: number;
 }
 
 @Injectable()
@@ -54,6 +69,7 @@ export class ReportImagesService {
     private readonly storage: PrivateImageStorageService,
   ) {}
 
+  // Validate report and user IDs
   private validateIds(
     reportId: string,
     actorUserId: string,
@@ -62,10 +78,13 @@ export class ReportImagesService {
       !isUUID(reportId) ||
       !isUUID(actorUserId)
     ) {
-      throw new BadRequestException("Invalid UUID");
+      throw new BadRequestException(
+        "Invalid UUID",
+      );
     }
   }
 
+  // Return safe image information
   private toMetadata(
     image: ReportImage,
     reportId: string,
@@ -80,6 +99,7 @@ export class ReportImagesService {
     };
   }
 
+  // Check report ownership
   private async requireOwner(
     reportId: string,
     actorUserId: string,
@@ -116,7 +136,58 @@ export class ReportImagesService {
     return report;
   }
 
-  // Add an image to an OPEN report owned by the actor.
+  // Lock and validate an OPEN report
+  private async requireOpenReport(
+    manager: EntityManager,
+    reportId: string,
+    actorUserId: string,
+  ): Promise<Report> {
+    const report = await manager
+      .getRepository(Report)
+      .createQueryBuilder("report")
+      .innerJoinAndSelect(
+        "report.user",
+        "owner",
+      )
+      .where(
+        "report.id = :reportId",
+        { reportId },
+      )
+      .setLock(
+        "pessimistic_write",
+        undefined,
+        ["report"],
+      )
+      .getOne();
+
+    if (!report) {
+      throw new NotFoundException(
+        "Report not found",
+      );
+    }
+
+    if (report.user.id !== actorUserId) {
+      throw new ForbiddenException(
+        "You do not own this report",
+      );
+    }
+
+    if (!report.user.isActive) {
+      throw new ForbiddenException(
+        "Inactive user cannot manage images",
+      );
+    }
+
+    if (report.status !== ReportStatus.OPEN) {
+      throw new ConflictException(
+        "Images can only be managed on OPEN reports",
+      );
+    }
+
+    return report;
+  }
+
+  // CREATE - Upload image
   async addImage(
     reportId: string,
     actorUserId: string,
@@ -136,51 +207,17 @@ export class ReportImagesService {
     try {
       return await this.reportRepository.manager.transaction(
         async (manager) => {
-          const report = await manager
-            .getRepository(Report)
-            .createQueryBuilder("report")
-            .innerJoinAndSelect(
-              "report.user",
-              "owner",
-            )
-            .where(
-              "report.id = :reportId",
-              { reportId },
-            )
-            .setLock(
-              "pessimistic_write",
-              undefined,
-              ["report"],
-            )
-            .getOne();
+          const report = await this.requireOpenReport(
+            manager,
+            reportId,
+            actorUserId,
+          );
 
-          if (!report) {
-            throw new NotFoundException(
-              "Report not found",
-            );
-          }
+          const imageRepository =
+            manager.getRepository(ReportImage);
 
-          if (report.user.id !== actorUserId) {
-            throw new ForbiddenException(
-              "You do not own this report",
-            );
-          }
-
-          if (!report.user.isActive) {
-            throw new ForbiddenException(
-              "Inactive user cannot upload images",
-            );
-          }
-
-          if (report.status !== ReportStatus.OPEN) {
-            throw new ConflictException(
-              "Images can only be added to OPEN reports",
-            );
-          }
-
-          const existingImages = await manager
-            .getRepository(ReportImage)
-            .find({
+          const existingImages =
+            await imageRepository.find({
               where: {
                 report: {
                   id: reportId,
@@ -207,9 +244,6 @@ export class ReportImagesService {
             await this.storage.saveImage(file);
 
           savedStorageKey = stored.storageKey;
-
-          const imageRepository =
-            manager.getRepository(ReportImage);
 
           const image = imageRepository.create({
             report,
@@ -248,7 +282,7 @@ export class ReportImagesService {
     }
   }
 
-  // List only images owned by the authenticated actor.
+  // READ - Existing image list
   async listOwnedImages(
     reportId: string,
     actorUserId: string,
@@ -276,7 +310,43 @@ export class ReportImagesService {
     );
   }
 
-  // Read private image bytes only after ownership check.
+  // READ - Paginated image list
+  async listPaginatedImages(
+    reportId: string,
+    actorUserId: string,
+    query: ReportImagesQueryDto,
+  ): Promise<PaginatedReportImages> {
+    await this.requireOwner(
+      reportId,
+      actorUserId,
+    );
+
+    const [images, total] =
+      await this.imageRepository.findAndCount({
+        where: {
+          report: {
+            id: reportId,
+          },
+        },
+        order: {
+          createdAt: "ASC",
+          id: "ASC",
+        },
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+      });
+
+    return {
+      images: images.map((image) =>
+        this.toMetadata(image, reportId),
+      ),
+      total,
+      page: query.page,
+      limit: query.limit,
+    };
+  }
+
+  // READ - Get individual private image
   async getOwnedImageFile(
     reportId: string,
     imageId: string,
@@ -325,5 +395,170 @@ export class ReportImagesService {
       buffer,
       mimeType: image.mimeType,
     };
+  }
+
+  // UPDATE - Change primary image
+  async updateImage(
+    reportId: string,
+    imageId: string,
+    actorUserId: string,
+    input: UpdateReportImageDto,
+  ): Promise<ReportImageMetadata> {
+    this.validateIds(reportId, actorUserId);
+
+    if (!isUUID(imageId)) {
+      throw new BadRequestException(
+        "Invalid image UUID",
+      );
+    }
+
+    if (input.isPrimary !== true) {
+      throw new BadRequestException(
+        "isPrimary must be true",
+      );
+    }
+
+    return this.reportRepository.manager.transaction(
+      async (manager) => {
+        await this.requireOpenReport(
+          manager,
+          reportId,
+          actorUserId,
+        );
+
+        const imageRepository =
+          manager.getRepository(ReportImage);
+
+        const image = await imageRepository.findOne({
+          where: {
+            id: imageId,
+            report: {
+              id: reportId,
+            },
+          },
+        });
+
+        if (!image) {
+          throw new NotFoundException(
+            "Image not found",
+          );
+        }
+
+        // Already primary
+        if (image.isPrimary) {
+          return this.toMetadata(
+            image,
+            reportId,
+          );
+        }
+
+        // Remove previous primary
+        await imageRepository.update(
+          {
+            report: {
+              id: reportId,
+            },
+            isPrimary: true,
+          },
+          {
+            isPrimary: false,
+          },
+        );
+
+        // Set new primary
+        image.isPrimary = true;
+
+        const updatedImage =
+          await imageRepository.save(image);
+
+        return this.toMetadata(
+          updatedImage,
+          reportId,
+        );
+      },
+    );
+  }
+
+  // DELETE - Delete individual image
+  async deleteImage(
+    reportId: string,
+    imageId: string,
+    actorUserId: string,
+  ): Promise<void> {
+    this.validateIds(reportId, actorUserId);
+
+    if (!isUUID(imageId)) {
+      throw new BadRequestException(
+        "Invalid image UUID",
+      );
+    }
+
+    const storageKey =
+      await this.reportRepository.manager.transaction(
+        async (manager) => {
+          await this.requireOpenReport(
+            manager,
+            reportId,
+            actorUserId,
+          );
+
+          const imageRepository =
+            manager.getRepository(ReportImage);
+
+          const image = await imageRepository.findOne({
+            where: {
+              id: imageId,
+              report: {
+                id: reportId,
+              },
+            },
+          });
+
+          if (!image) {
+            throw new NotFoundException(
+              "Image not found",
+            );
+          }
+
+          // Delete image from database
+          await imageRepository.delete(imageId);
+
+          // Assign another primary image
+          if (image.isPrimary) {
+            const nextImage =
+              await imageRepository.findOne({
+                where: {
+                  report: {
+                    id: reportId,
+                  },
+                },
+                order: {
+                  createdAt: "ASC",
+                  id: "ASC",
+                },
+              });
+
+            if (nextImage) {
+              nextImage.isPrimary = true;
+
+              await imageRepository.save(nextImage);
+            }
+          }
+
+          return image.storageKey;
+        },
+      );
+
+    // Delete physical file after transaction
+    try {
+      await this.storage.deleteImage(storageKey);
+    } catch (error: unknown) {
+      this.logger.error(
+        `Failed to delete image: ${storageKey}`,
+        error instanceof Error
+          ? error.stack
+          : String(error),
+      );
+    }
   }
 }
