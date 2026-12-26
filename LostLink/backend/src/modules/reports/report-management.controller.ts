@@ -1,8 +1,10 @@
-
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -19,6 +21,7 @@ import {
   ApiBearerAuth,
   ApiOperation,
   ApiParam,
+  ApiResponse,
   ApiTags,
 } from "@nestjs/swagger";
 
@@ -116,6 +119,54 @@ export class ReportManagementController {
       reportId,
       this.actor(request),
       body.status,
+    );
+  }
+
+  // Delete own report
+  @Delete(":reportId")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiParam({
+    name: "reportId",
+    description: "Report UUID",
+  })
+  @ApiOperation({
+    summary: "Delete my own report",
+  })
+  @ApiResponse({
+    status: 204,
+    description: "Report deleted successfully",
+  })
+  @ApiResponse({
+    status: 400,
+    description: "Invalid report ID",
+  })
+  @ApiResponse({
+    status: 401,
+    description: "Unauthorized",
+  })
+  @ApiResponse({
+    status: 403,
+    description: "You cannot delete this report",
+  })
+  @ApiResponse({
+    status: 404,
+    description: "Report not found",
+  })
+  @ApiResponse({
+    status: 409,
+    description: "Report has related matches",
+  })
+  async deleteReport(
+    @Req() request: VerifiedManagementRequest,
+    @Param(
+      "reportId",
+      new ParseUUIDPipe(),
+    )
+    reportId: string,
+  ): Promise<void> {
+    await this.service.deleteReport(
+      reportId,
+      this.actor(request),
     );
   }
 }
