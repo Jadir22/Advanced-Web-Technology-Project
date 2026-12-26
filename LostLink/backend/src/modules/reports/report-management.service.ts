@@ -1,14 +1,16 @@
-
 import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from "@nestjs/common";
 
 import { InjectRepository } from "@nestjs/typeorm";
 import { isUUID } from "class-validator";
+import { ReportImage } from "./entities/report-image.entity";
+import { PrivateImageStorageService } from "../media/private-image-storage.service";
 
 import {
   FindOptionsWhere,
@@ -60,6 +62,10 @@ export interface ReportSummaryResult {
 
 @Injectable()
 export class ReportManagementService {
+   private readonly logger = new Logger(
+    ReportManagementService.name,
+  );
+
   constructor(
     @InjectRepository(Report)
     private readonly reportRepository:
@@ -68,6 +74,9 @@ export class ReportManagementService {
     @InjectRepository(User)
     private readonly userRepository:
       Repository<User>,
+
+    private readonly storage: PrivateImageStorageService =
+      new PrivateImageStorageService(),
   ) {}
 
   private validateId(id: string): void {
@@ -345,5 +354,104 @@ export class ReportManagementService {
         return this.toItem(saved);
       },
     );
+  }
+
+   // Delete own report with related images
+  async deleteReport(
+    reportId: string,
+    actorUserId: string,
+  ): Promise<void> {
+    this.validateId(reportId);
+    this.validateId(actorUserId);
+
+    const images =
+      await this.reportRepository.manager.transaction(
+        async (manager) => {
+          const reportRepository =
+            manager.getRepository(Report);
+
+          const report = await reportRepository
+            .createQueryBuilder("report")
+            .innerJoinAndSelect(
+              "report.user",
+              "owner",
+            )
+            .where(
+              "report.id = :reportId",
+              { reportId },
+            )
+            .setLock(
+              "pessimistic_write",
+              undefined,
+              ["report"],
+            )
+            .getOne();
+
+          if (!report) {
+            throw new NotFoundException(
+              "Report not found",
+            );
+          }
+
+          if (report.user.id !== actorUserId) {
+            throw new ForbiddenException(
+              "You do not own this report",
+            );
+          }
+
+          if (!report.user.isActive) {
+            throw new ForbiddenException(
+              "Inactive user cannot delete reports",
+            );
+          }
+
+          // Check existing matches
+          const hasMatch = await manager
+            .getRepository(Match)
+            .existsBy([
+              { lostReport: { id: reportId } },
+              { foundReport: { id: reportId } },
+            ]);
+
+          if (hasMatch) {
+            throw new ConflictException(
+              "Report has related matches",
+            );
+          }
+
+          // Collect related image storage keys
+          const reportImages = await manager
+            .getRepository(ReportImage)
+            .find({
+              where: {
+                report: { id: reportId },
+              },
+              select: {
+                storageKey: true,
+              },
+            });
+
+          // Delete report and related database records
+          await reportRepository.delete(reportId);
+
+          return reportImages;
+        },
+      );
+
+    // Delete physical images after successful transaction
+    for (const image of images) {
+      try {
+        await this.storage.deleteImage(
+          image.storageKey,
+        );
+      } catch (error: unknown) {
+        this.logger.error(
+          `Failed to delete image: ${image.storageKey}`,
+          error instanceof Error
+            ? error.stack
+            : String(error),
+        );
+      }
+    }
   }
 }

@@ -1,8 +1,8 @@
-
 import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 
 import { AuthModule } from "../auth/auth.module";
+import { MediaModule } from "../media/media.module";
 
 import { User } from "../users/entities/user.entity";
 import { Match } from "../matches/entities/match.entity";
@@ -24,6 +24,7 @@ import { ReportMatchingWorkflowService } from "./report-matching-workflow.servic
 @Module({
   imports: [
     AuthModule,
+    MediaModule,
 
     TypeOrmModule.forFeature([
       User,
