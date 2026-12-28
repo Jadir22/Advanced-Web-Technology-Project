@@ -39,6 +39,7 @@ import { MatchAccessService } from
 import { MatchConfirmationService } from
   "./match-confirmation.service";
 
+import { MyMatchesQueryDto } from "./dto/my-matches-query.dto";
 import { ListMatchesQueryDto } from
   "./dto/list-matches-query.dto";
 
@@ -104,6 +105,49 @@ export class MatchesController {
       this.getActorUserId(request),
       query,
     );
+  }
+
+  // This static route must precede the dynamic :matchId route.
+  @Get("mine")
+  @ApiOperation({
+    summary: "List my matches across LOST and FOUND reports",
+    description: "Only active participants. Total counts all matching rows before pagination. Filter by status or matchId. No private counterpart text.",
+  })
+  @ApiOkResponse({
+    description: "Paginated previews for the current user",
+    schema: {
+      example: {
+        matches: [{
+          id: "9a4ac247-33c8-4fd7-9e97-be54241b1f37",
+          status: "PENDING",
+          matchScore: 84.5,
+          lostConfirmed: true,
+          foundConfirmed: false,
+          createdAt: "2026-12-26T10:00:00.000Z",
+          ownReport: {
+            id: "d83861ab-bfe1-405d-9629-aef244efa0e5",
+            reportType: "LOST",
+            title: "Lost keys",
+          },
+          counterpart: {
+            reportType: "FOUND",
+            category: "Keys",
+            eventDate: "2026-12-25",
+          },
+        }],
+        total: 1,
+        page: 1,
+        limit: 20,
+      },
+    },
+  })
+  @ApiBadRequestResponse({ description: "Invalid pagination or filter" })
+  @ApiUnauthorizedResponse({ description: "JWT authentication required" })
+  listMine(
+    @Req() request: VerifiedMatchRequest,
+    @Query() query: MyMatchesQueryDto,
+  ) {
+    return this.accessService.listMine(this.getActorUserId(request), query);
   }
 
   @Get(":matchId")
