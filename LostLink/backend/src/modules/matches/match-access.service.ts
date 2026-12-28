@@ -18,6 +18,7 @@ import {
   MatchStatus,
 } from "./entities/match.entity";
 
+import { MyMatchesQueryDto } from "./dto/my-matches-query.dto";
 import { ListMatchesQueryDto } from
   "./dto/list-matches-query.dto";
 
@@ -108,6 +109,83 @@ export class MatchAccessService {
         "Inactive user cannot access matches",
       );
     }
+  }
+
+  // No reportId is needed. The authenticated actor can be either participant.
+  async listMine(actorId: string, query: MyMatchesQueryDto) {
+    this.validateIds(actorId);
+    const { page, limit, status, matchId } = query;
+    const lostSide = "lo.id = :actorId";
+    const scope = this.matchRepository
+      .createQueryBuilder("m")
+      .innerJoin("m.lostReport", "l")
+      .innerJoin("m.foundReport", "f")
+      .innerJoin("l.user", "lo")
+      .innerJoin("f.user", "fo")
+      .innerJoin("l.category", "lc")
+      .innerJoin("f.category", "fc")
+      .where("(lo.id = :actorId OR fo.id = :actorId)", { actorId })
+      .andWhere("lo.isActive = TRUE AND fo.isActive = TRUE");
+
+    if (status) scope.andWhere("m.status = :status", { status });
+    if (matchId) scope.andWhere("m.id = :matchId", { matchId });
+
+    // Only many-to-one joins. Each row represents one match.
+    const total = await scope.getCount();
+    // Never read the other party's free text into the preview response.
+    const rows = await scope
+      .select("m.id", "id")
+      .addSelect("m.status", "status")
+      .addSelect("m.matchScore", "score")
+      .addSelect("m.lostConfirmed", "lostConfirmed")
+      .addSelect("m.foundConfirmed", "foundConfirmed")
+      .addSelect("m.createdAt", "createdAt")
+      .addSelect(lostSide, "isLost")
+      .addSelect(`CASE WHEN ${lostSide} THEN l.id ELSE f.id END`, "ownId")
+      .addSelect(`CASE WHEN ${lostSide} THEN l.title ELSE f.title END`, "ownTitle")
+      .addSelect(`CASE WHEN ${lostSide} THEN fc.name ELSE lc.name END`, "category")
+      .addSelect(`CASE WHEN ${lostSide} THEN f.eventDate ELSE l.eventDate END::text`, "eventDate")
+      .orderBy("m.createdAt", "DESC")
+      .addOrderBy("m.id", "ASC")
+      .offset((page - 1) * limit)
+      .limit(limit)
+      .getRawMany<{
+        id: string;
+        status: MatchStatus;
+        score: string;
+        lostConfirmed: boolean;
+        foundConfirmed: boolean;
+        createdAt: Date;
+        isLost: boolean;
+        ownId: string;
+        ownTitle: string;
+        category: string;
+        eventDate: string;
+      }>();
+
+    return {
+      matches: rows.map((row) => ({
+        id: row.id,
+        status: row.status,
+        matchScore: Number(row.score),
+        lostConfirmed: row.lostConfirmed,
+        foundConfirmed: row.foundConfirmed,
+        createdAt: row.createdAt,
+        ownReport: {
+          id: row.ownId,
+          reportType: row.isLost ? "LOST" : "FOUND",
+          title: row.ownTitle,
+        },
+        counterpart: {
+          reportType: row.isLost ? "FOUND" : "LOST",
+          category: row.category,
+          eventDate: row.eventDate,
+        },
+      })),
+      total,
+      page,
+      limit,
+    };
   }
 
   // Return matches only for a report owned
