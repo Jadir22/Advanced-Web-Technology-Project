@@ -20,7 +20,17 @@ import {
   ReportType,
 } from "../entities/report.entity";
 
+const reportViews = ["OPEN", "POTENTIAL_MATCH", "RECOVERED", "CLOSED"] as const;
+
 export class MyReportsQueryDto {
+  @ApiPropertyOptional({
+    enum: [...reportViews],
+    description: "Omit for All. OPEN excludes pending matches. Additional type and status filters intersect.",
+  })
+  @IsOptional()
+  @IsIn(reportViews)
+  view?: (typeof reportViews)[number];
+
   @ApiPropertyOptional({
     example: 1,
     default: 1,

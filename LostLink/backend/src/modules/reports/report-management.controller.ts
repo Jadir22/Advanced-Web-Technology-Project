@@ -73,7 +73,26 @@ export class ReportManagementController {
   @Get()
   @ApiOperation({
     summary:
-      "List my reports with optional filters",
+      "List my reports with area names and match counts",
+    description: "Counts include active participants only. Rejected matches are excluded. " +
+      "RECOVERED maps to RESOLVED and CLOSED maps to CANCELLED.",
+  })
+  @ApiResponse({
+    status: 200,
+    description: "Owned reports with pagination after filtering",
+    schema: {
+      example: {
+        reports: [{
+          id: "66ac902d-4c12-4b6d-99f0-d8129af0a73d",
+          categoryId: "f929fd88-244b-430d-a9f9-63aab5eca740",
+          reportType: "LOST", title: "Lost keys", eventDate: "2026-12-25",
+          status: "OPEN", areaNames: ["Banani", "Mirpur"],
+          matchSummary: { pending: 1, confirmed: 0 },
+          createdAt: "2026-12-26T12:00:00.000Z", updatedAt: "2026-12-26T12:00:00.000Z",
+        }],
+        total: 1, page: 1, limit: 20,
+      },
+    },
   })
   listMine(
     @Req() request: VerifiedManagementRequest,

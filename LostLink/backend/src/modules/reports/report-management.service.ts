@@ -13,7 +13,6 @@ import { ReportImage } from "./entities/report-image.entity";
 import { PrivateImageStorageService } from "../media/private-image-storage.service";
 
 import {
-  FindOptionsWhere,
   Repository,
 } from "typeorm";
 
@@ -46,8 +45,13 @@ export interface MyReportItem {
   updatedAt: Date;
 }
 
+export interface MyReportListItem extends MyReportItem {
+  areaNames: string[];
+  matchSummary: { pending: number; confirmed: number };
+}
+
 export interface MyReportsResult {
-  reports: MyReportItem[];
+  reports: MyReportListItem[];
   total: number;
   page: number;
   limit: number;
@@ -132,38 +136,65 @@ export class ReportManagementService {
   ): Promise<MyReportsResult> {
     await this.requireActiveUser(actorUserId);
 
-    const where: FindOptionsWhere<Report> = {
-      user: {
-        id: actorUserId,
-      },
-    };
+    // Scalar subqueries keep one row per report even with several areas
+    // and matches. Use the same active-participant rule as /matches/mine.
+    const visibleMatches = `
+      FROM matches m
+      JOIN reports other_report ON other_report.id = CASE
+        WHEN m.lost_report_id = r.id THEN m.found_report_id
+        ELSE m.lost_report_id END
+      JOIN users other_owner ON other_owner.id = other_report.user_id
+      WHERE (m.lost_report_id = r.id OR m.found_report_id = r.id)
+        AND other_owner.is_active = TRUE`;
+    const pending = visibleMatches + " AND m.status = :pending";
+    const list = this.reportRepository.createQueryBuilder("r")
+      .innerJoin("r.user", "owner")
+      .where("owner.id = :actorUserId AND owner.isActive = TRUE", { actorUserId })
+      .setParameters({ pending: MatchStatus.PENDING, confirmed: MatchStatus.CONFIRMED });
 
-    if (query.type) {
-      where.reportType = query.type;
-    }
+    if (query.type) list.andWhere("r.reportType = :type", { type: query.type });
+    if (query.status) list.andWhere("r.status = :status", { status: query.status });
 
-    if (query.status) {
-      where.status = query.status;
-    }
-
-    const [reports, total] =
-      await this.reportRepository.findAndCount({
-        where,
-        relations: {
-          category: true,
-        },
-        order: {
-          createdAt: "DESC",
-          id: "DESC",
-        },
-        skip: (query.page - 1) * query.limit,
-        take: query.limit,
+    if (query.view === "OPEN" || query.view === "POTENTIAL_MATCH") {
+      list.andWhere("r.status = :open", { open: ReportStatus.OPEN });
+      const exists = `EXISTS (SELECT 1 ${pending})`;
+      list.andWhere(query.view === "OPEN" ? "NOT " + exists : exists);
+    } else if (query.view) {
+      list.andWhere("r.status = :terminal", {
+        terminal: query.view === "RECOVERED" ? ReportStatus.RESOLVED : ReportStatus.CANCELLED,
       });
+    }
+
+    const total = await list.getCount();
+    const rows = await list
+      .select("r.id", "id")
+      .addSelect("r.category_id", "categoryId")
+      .addSelect("r.reportType", "reportType")
+      .addSelect("r.title", "title")
+      .addSelect("to_char(r.eventDate, 'YYYY-MM-DD')", "eventDate")
+      .addSelect("r.status", "status")
+      .addSelect("r.createdAt", "createdAt")
+      .addSelect("r.updatedAt", "updatedAt")
+      .addSelect(`ARRAY(SELECT a.area_name FROM report_areas a
+        WHERE a.report_id = r.id ORDER BY a.created_at, a.id)`, "areaNames")
+      .addSelect(`(SELECT count(*)::int ${pending})`, "pendingCount")
+      .addSelect(`(SELECT count(*)::int ${visibleMatches}
+        AND m.status = :confirmed)`, "confirmedCount")
+      .orderBy("r.createdAt", "DESC")
+      .addOrderBy("r.id", "DESC")
+      .offset((query.page - 1) * query.limit)
+      .limit(query.limit)
+      .getRawMany<MyReportItem & {
+        areaNames: string[];
+        pendingCount: number;
+        confirmedCount: number;
+      }>();
 
     return {
-      reports: reports.map(
-        (report) => this.toItem(report),
-      ),
+      reports: rows.map(({ pendingCount, confirmedCount, ...report }) => ({
+        ...report,
+        matchSummary: { pending: pendingCount, confirmed: confirmedCount },
+      })),
       total,
       page: query.page,
       limit: query.limit,

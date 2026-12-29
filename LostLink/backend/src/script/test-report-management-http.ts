@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import {
   ForbiddenException,
   INestApplication,
+  ValidationPipe,
   NotFoundException,
 } from "@nestjs/common";
 
@@ -207,6 +208,12 @@ async function runTests() {
     moduleRef.createNestApplication();
 
   try {
+    // Mirror the global request validation in AppModule.
+    app.useGlobalPipes(new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }));
     await app.init();
 
     const jwt = app.get(JwtService);
