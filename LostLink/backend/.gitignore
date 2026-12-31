@@ -406,3 +406,4 @@ dist
 *.tsbuildinfo
 # Private report images
 private_uploads/
+/.env.local
