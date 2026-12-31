@@ -15,6 +15,7 @@ type ShellProps = {
   name: string;
   active?: (typeof links)[number][0];
   unread?: number;
+  notificationsActive?: boolean;
 };
 
 export function Brand({ href = "/" }: { href?: string }) {
@@ -28,7 +29,7 @@ export function Brand({ href = "/" }: { href?: string }) {
   );
 }
 
-export function AppShell({ children, name, active, unread = 0 }: ShellProps) {
+export function AppShell({ children, name, active, unread = 0, notificationsActive = false }: ShellProps) {
   const first = name.trim().split(/\s+/)[0] || "User";
   const width = "mx-auto w-[calc(100%_-_32px)] max-w-[1232px] sm:w-[calc(100%_-_64px)]";
 
@@ -46,9 +47,10 @@ export function AppShell({ children, name, active, unread = 0 }: ShellProps) {
             ))}
           </nav>
           <div className="flex h-16 items-center gap-2 pr-[3px] lg:pr-0 lg:h-20 lg:gap-5">
-            <Link href="/notifications" aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}
+            <Link href="/notifications" aria-current={notificationsActive ? "page" : undefined} aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}
               className="relative grid size-10 place-items-center rounded-full hover:bg-muted">
-              <Image src="/lostlink/bell.svg" alt="" width={20} height={20} />
+              {notificationsActive ? <Image src="/lostlink/notifications/active-bell.svg" alt="" width={36} height={36} /> :
+                <Image src="/lostlink/bell.svg" alt="" width={20} height={20} />}
               {unread > 0 && <span className="absolute right-1 top-1 size-2 rounded-full bg-[#008F97]" />}
             </Link>
             <span className="hidden h-7 w-px bg-border lg:block" />
@@ -57,7 +59,7 @@ export function AppShell({ children, name, active, unread = 0 }: ShellProps) {
                 {first.charAt(0).toUpperCase()}
               </span>
               <span className="hidden max-w-28 truncate lg:block">{first}</span>
-              <Image src="/lostlink/chevron.svg" alt="" width={16} height={16} className="hidden lg:block" />
+              <Image src={notificationsActive ? "/lostlink/notifications/chevron.svg" : "/lostlink/chevron.svg"} alt="" width={16} height={16} className="hidden lg:block" />
             </Link>
           </div>
         </div>
