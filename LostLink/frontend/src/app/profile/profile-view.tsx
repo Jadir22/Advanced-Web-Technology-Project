@@ -2,6 +2,7 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { AppShell } from "@/components/layout/app-shell";
 import { ActionButton, Card, PageHeading, StatusBadge, TextField } from "@/components/ui/lostlink";
 import { profileSchema, renameSchema, type Profile } from "./schema";
@@ -130,6 +131,7 @@ export default function ProfileView({ initial, joined }: { initial: Profile; joi
             <dt>Account status</dt><dd><StatusBadge tone="confirmed">Active</StatusBadge></dd>
             <dt>Member since</dt><dd><time dateTime={user.createdAt}>{joined}</time></dd>
           </dl>
+          <Link href="/payments/history" prefetch={false} className="mt-6 block rounded-lg border px-4 py-3 text-center text-sm font-semibold hover:bg-muted">Payment History</Link>
         </Card>
       </div>
       <section className="rounded-xl border bg-accent px-5 py-5 text-sm text-muted-foreground lg:px-6">
